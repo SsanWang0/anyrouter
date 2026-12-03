@@ -10,6 +10,7 @@ import os
 import sys
 import unicodedata
 from datetime import datetime
+from html import escape
 
 if hasattr(sys.stdout, 'reconfigure'):
 	sys.stdout.reconfigure(line_buffering=True)
@@ -370,6 +371,42 @@ def format_check_in_table(rows: list[tuple[str, str, str]]) -> str:
 	return '\n'.join(lines)
 
 
+def format_check_in_table_html(
+	provider_name: str,
+	rows: list[tuple[str, str, str]],
+	success_count: int,
+	total_count: int,
+) -> str:
+	"""把单站点的结果渲染成 HTML 表格（与 chuan 的汇报样式一致）。"""
+	cell = 'border:1px solid #d0d0d0;padding:6px 10px;'
+	head = cell + 'background:#f4f4f4;font-weight:600;'
+	trs = []
+	for status, balance, name in rows:
+		row_style = ' style="background:#fff5f5;"' if status == '❌' else ''
+		label = '签到失败' if status == '❌' else '成功'
+		trs.append(
+			f'<tr{row_style}>'
+			f'<td style="{cell}">{escape(name)}</td>'
+			f'<td style="{cell}text-align:right;white-space:nowrap;">{escape(balance)}</td>'
+			f'<td style="{cell}white-space:nowrap;">{status} {label}</td>'
+			'</tr>'
+		)
+	return (
+		'<div style="font-family:-apple-system,\'PingFang SC\',\'Microsoft YaHei\',sans-serif;font-size:14px;color:#222;">'
+		f'<p style="margin:0 0 8px;"><strong>{escape(provider_name)}</strong></p>'
+		'<table style="border-collapse:collapse;font-size:13px;">'
+		'<thead><tr>'
+		f'<th style="{head}text-align:left;">账号</th>'
+		f'<th style="{head}text-align:right;">余额</th>'
+		f'<th style="{head}text-align:left;">状态</th>'
+		'</tr></thead><tbody>'
+		+ ''.join(trs)
+		+ '</tbody></table>'
+		+ f'<p style="margin:12px 0 0;font-size:13px;">成功 {success_count}/{total_count}</p>'
+		+ '</div>'
+	)
+
+
 async def check_in_account(account: AccountConfig, account_index: int, app_config: AppConfig):
 	"""为单个账号执行签到操作"""
 	account_name = account.get_display_name(account_index)
@@ -611,13 +648,20 @@ async def main():
 
 	if account_results:
 		blocks = []
+		html_blocks = []
 		for provider_name, rows in account_results.items():
 			blocks.append(f'--{provider_name}--')
 			blocks.append(format_check_in_table(rows))
+			html_blocks.append(
+				format_check_in_table_html(
+					provider_name, rows, success_count, total_count
+				)
+			)
 		blocks.append(f'--成功 {success_count}/{total_count}--')
 		if error_notes:
 			blocks.append('\n'.join(error_notes))
 		notify_content = '\n'.join(blocks)
+		notify_html = ''.join(html_blocks)
 
 		screenshot_paths = take_pending_screenshots() if is_debug_enabled() else []
 		if screenshot_paths:
@@ -632,7 +676,7 @@ async def main():
 			notify_content += f'\n\n{screenshot_hint}'
 
 		print(notify_content)
-		notify.push_message('AnyRouter 签到结果', notify_content, msg_type='text')
+		notify.push_message('AnyRouter 签到结果', notify_content, msg_type='text', html_content=notify_html)
 		print('[NOTIFY] Check-in report sent')
 	else:
 		print('[INFO] No account results, notification skipped')
